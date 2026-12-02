@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>Repo Desk</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 목록 -->
+  <section id="v-list" class="view hidden">
+    <header class="top">
+      <div class="brand">
+        <img id="avatar" class="avatar hidden" alt="">
+        <div>
+          <div class="title">Repo Desk</div>
+          <div class="sub" id="who"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="icon" id="btn-new" title="새 레포 만들기"></button>
+        <button class="icon" id="btn-refresh" title="새로고침"></button>
+        <button class="icon" id="btn-settings" title="설정"></button>
+      </div>
+    </header>
+    <div class="counts" id="counts"></div>
+    <div class="searchbar">
+      <input id="q" placeholder="검색 (이름·설명·언어·토픽)  ↑↓ 선택 · Enter 열기" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="chips" id="filters">
+      <button data-f="all" class="chip on">전체</button>
+      <button data-f="pinned" class="chip">★ 고정</button>
+      <button data-f="public" class="chip">공개</button>
+      <button data-f="private" class="chip">비공개</button>
+      <button data-f="pages" class="chip">Pages</button>
+      <button data-f="archived" class="chip">보관됨</button>
+    </div>
+    <ul id="list" class="list"></ul>
+    <div id="empty" class="empty hidden"></div>
+  </section>
+
+  <!-- 상세 -->
+  <section id="v-detail" class="view hidden">
+    <header class="sub-top">
+      <button class="icon back" data-back title="뒤로"></button>
+      <div class="d-title">
+        <div class="d-name" id="d-name"></div>
+        <div class="d-badges" id="d-badges"></div>
+      </div>
+      <button class="icon" id="d-open" title="GitHub에서 열기"></button>
+    </header>
+    <div class="d-info">
+      <div class="d-desc" id="d-desc"></div>
+      <div class="topics" id="d-topics"></div>
+      <div class="links" id="d-links"></div>
+    </div>
+    <nav class="tabs" id="d-tabs">
+      <button data-tab="commits" class="on">커밋</button>
+      <button data-tab="issues">이슈</button>
+      <button data-tab="pulls">PR</button>
+      <button data-tab="pages">Pages</button>
+      <button data-tab="manage">관리</button>
+    </nav>
+    <div class="d-body" id="d-body"></div>
+  </section>
+
+  <!-- 새 레포 -->
+  <section id="v-new" class="view hidden">
+    <header class="sub-top">
+      <button class="icon back" data-back title="뒤로"></button>
+      <div class="title">새 레포 만들기</div>
+    </header>
+    <div class="form">
+      <label class="field"><span>이름</span>
+        <input id="n-name" placeholder="my-new-repo" maxlength="100" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="hint" id="n-hint"></div>
+      <label class="field"><span>설명 <em>선택</em></span>
+        <input id="n-desc" maxlength="350" autocomplete="off">
+      </label>
+      <div class="seg">
+        <label><input type="radio" name="vis" value="public" checked><span>공개</span></label>
+        <label><input type="radio" name="vis" value="private"><span>비공개</span></label>
+      </div>
+      <label class="check"><input type="checkbox" id="n-readme" checked> README 파일 같이 만들기</label>
+      <button id="n-create" class="btn primary">만들기</button>
+    </div>
+  </section>
+
+  <!-- 설정 -->
+  <section id="v-settings" class="view hidden">
+    <header class="sub-top">
+      <button class="icon back" data-back id="s-back" title="뒤로"></button>
+      <div class="title">설정</div>
+    </header>
+    <div class="form">
+      <label class="field"><span>GitHub 토큰</span>
+        <input id="s-token" type="password" placeholder="github_pat_… 또는 ghp_…" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="row">
+        <button id="s-save" class="btn primary">연결</button>
+        <button id="s-remove" class="btn ghost">토큰 삭제</button>
+      </div>
+      <div id="s-status" class="status"></div>
+      <label class="check"><input type="checkbox" id="s-badge"> 아이콘에 열린 이슈+PR 개수 표시</label>
+      <details class="help" id="s-help">
+        <summary>토큰 만드는 법</summary>
+        <ol>
+          <li><a href="#" data-url="https://github.com/settings/personal-access-tokens/new">Fine-grained 토큰 만들기</a> 페이지를 열어요.</li>
+          <li>Repository access → <b>All repositories</b></li>
+          <li>Repository permissions:
+            <ul>
+              <li>Administration: <b>Read and write</b> <small>새 레포·설명·토픽·보관</small></li>
+              <li>Contents: Read-only <small>커밋</small></li>
+              <li>Issues: Read-only</li>
+              <li>Pull requests: Read-only</li>
+              <li>Pages: Read-only</li>
+              <li>Deployments: Read-only <small>Actions로 배포하는 Pages 상태</small></li>
+              <li>Metadata: Read-only <small>자동</small></li>
+            </ul>
+          </li>
+          <li>만료되면 새로 만들어서 여기 다시 넣으면 돼요.</li>
+        </ol>
+        <p class="muted">토큰은 이 브라우저의 확장 저장소에만 저장되고, api.github.com 말고는 어디에도 보내지 않아요.</p>
+      </details>
+    </div>
+  </section>
+
+</div>
+<div id="toast" class="toast"></div>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

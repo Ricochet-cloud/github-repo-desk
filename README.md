@@ -1,0 +1,41 @@
+# Repo Desk – 내 GitHub 레포 관리 (Edge 확장)
+
+팝업에서 내 GitHub 레포를 한눈에 보고 관리하는 확장이에요.
+
+## 기능
+- 레포 목록을 최근 push 순으로 보여줘요 (본인 레포, 협업 레포, 조직 레포 포함)
+- 검색(이름·설명·언어·토픽)과 필터(전체 / ★고정 / 공개 / 비공개 / Pages / 보관됨)
+- ★ 고정: 고정한 레포는 항상 맨 위에 나와요. 고정 목록은 브라우저 동기화로 저장돼요
+- 레포를 클릭하면 GitHub에서 열려요 (Ctrl 클릭이나 휠 클릭은 백그라운드 탭)
+- 키보드: ↑↓로 고르고 Enter로 열기, Shift+Enter로 상세 보기
+- 상세 탭
+  - 커밋: 최근 커밋 10개
+  - 이슈: 열린 이슈 목록, 새 이슈 버튼
+  - PR: 열린 PR 목록 (브랜치 표시), 새 PR 버튼
+  - Pages: 배포 상태(완료/진행 중/실패), 주소, 소스, 마지막 배포 시각
+  - 관리: 설명·웹사이트·토픽 수정, 보관/보관 해제 (한 번 더 눌러야 실행돼요)
+- 새 레포 만들기 (공개/비공개, README 같이 만들기)
+- 아이콘 배지: 내 레포 전체의 열린 이슈+PR 개수 (15분마다 갱신, 설정에서 끌 수 있어요)
+
+## 설치 (Edge)
+1. `edge://extensions` 열기
+2. 왼쪽 아래 **개발자 모드** 켜기
+3. **압축을 푼 항목 로드** → 이 폴더 선택
+4. 툴바의 아이콘을 누르면 설정 화면이 나와요. 토큰을 넣으면 시작돼요
+
+## 토큰 만들기 (Fine-grained)
+https://github.com/settings/personal-access-tokens/new
+
+- Repository access: **All repositories**
+- Repository permissions:
+  - Administration: **Read and write** (새 레포, 설명·토픽 수정, 보관)
+  - Contents: Read-only
+  - Issues: Read-only
+  - Pull requests: Read-only
+  - Pages: Read-only
+  - Deployments: Read-only
+  - Metadata: Read-only (자동으로 켜져요)
+
+보기만 할 거라면 Administration을 Read-only로 해도 돼요. 그러면 수정·보관·새 레포 만들기만 안 돼요.
+
+토큰은 `chrome.storage.local`에만 저장되고 `api.github.com` 말고는 어디에도 보내지 않아요.

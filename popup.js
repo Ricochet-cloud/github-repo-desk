@@ -1,0 +1,614 @@
+import { gh, slimRepo } from './api.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+
+/* ---------- 아이콘 ---------- */
+const svg = (d, extra = '') =>
+  `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
+const I = {
+  star: svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>'),
+  ext: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
+  chev: svg('<path d="M9 6l6 6-6 6"/>'),
+  back: svg('<path d="M15 6l-6 6 6 6"/>'),
+  refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  gear: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>')
+};
+
+const LANG = {
+  JavaScript: '#f1e05a', TypeScript: '#3178c6', Python: '#3572A5', HTML: '#e34c26', CSS: '#563d7c',
+  Java: '#b07219', C: '#555555', 'C++': '#f34b7d', 'C#': '#178600', Go: '#00ADD8', Rust: '#dea584',
+  Kotlin: '#A97BFF', Swift: '#F05138', PHP: '#4F5D95', Shell: '#89e051', Ruby: '#701516', Dart: '#00B4AB',
+  Vue: '#41b883', 'Jupyter Notebook': '#DA5B0B', Assembly: '#6E4C13', PowerShell: '#012456', SCSS: '#c6538c'
+};
+
+/* ---------- 상태 ---------- */
+const state = {
+  repos: [], pins: [], login: '', avatar: '', counts: null, reposAt: 0,
+  filter: 'all', q: '', sel: 0, view: [],
+  current: null, tab: 'commits', prevView: 'v-list'
+};
+const tabCache = new Map();
+
+/* ---------- 유틸 ---------- */
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function ago(iso) {
+  if (!iso) return '';
+  const d = (Date.now() - new Date(iso)) / 1000;
+  if (d < 60) return '방금';
+  if (d < 3600) return `${Math.floor(d / 60)}분 전`;
+  if (d < 86400) return `${Math.floor(d / 3600)}시간 전`;
+  if (d < 86400 * 30) return `${Math.floor(d / 86400)}일 전`;
+  if (d < 86400 * 365) return `${Math.floor(d / 86400 / 30)}개월 전`;
+  return `${Math.floor(d / 86400 / 365)}년 전`;
+}
+function openUrl(url, active = true) {
+  chrome.tabs.create({ url, active });
+}
+function show(id) {
+  $$('.view').forEach(v => v.classList.toggle('hidden', v.id !== id));
+}
+let toastTimer;
+function toast(msg, kind = '') {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = `toast show ${kind}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.className = 'toast'; }, kind === 'err' ? 4500 : 2200);
+}
+function busy(btn, on) {
+  btn.disabled = on;
+  btn.classList.toggle('busy', on);
+}
+const findRepo = full => state.repos.find(r => r.full_name === full);
+const persistRepos = () => chrome.storage.local.set({ repos: state.repos });
+const empty = (msg, extra = '') => `<div class="empty-box">${msg}${extra}</div>`;
+
+function badges(r) {
+  let b = r.private ? '<span class="badge priv">비공개</span>' : '<span class="badge pub">공개</span>';
+  if (r.archived) b += '<span class="badge arch">보관됨</span>';
+  if (r.fork) b += '<span class="badge">fork</span>';
+  if (r.has_pages) b += '<span class="badge pages">Pages</span>';
+  return b;
+}
+
+/* ---------- 초기화 ---------- */
+async function init() {
+  $('#btn-new').innerHTML = I.plus;
+  $('#btn-refresh').innerHTML = I.refresh;
+  $('#btn-settings').innerHTML = I.gear;
+  $('#d-open').innerHTML = I.ext;
+  $$('[data-back]').forEach(b => { b.innerHTML = I.back; });
+
+  const st = await chrome.storage.local.get(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts']);
+  const sy = await chrome.storage.sync.get(['pins', 'showBadge']);
+  state.pins = sy.pins || [];
+  $('#s-badge').checked = sy.showBadge !== false;
+
+  if (!st.token) { openSettings(true); return; }
+
+  Object.assign(state, {
+    repos: st.repos || [], reposAt: st.reposAt || 0, login: st.login || '',
+    avatar: st.avatar || '', counts: st.counts || null
+  });
+  show('v-list');
+  renderHeader();
+  renderList();
+  $('#q').focus();
+  if (!st.reposAt || Date.now() - st.reposAt > 60_000) refresh();
+}
+
+async function refresh() {
+  const btn = $('#btn-refresh');
+  btn.classList.add('spinning');
+  if (!state.repos.length) $('#list').innerHTML = '<li class="loading"><span class="spinner"></span>레포 불러오는 중…</li>';
+  const r = await chrome.runtime.sendMessage({ type: 'refresh' });
+  btn.classList.remove('spinning');
+  if (!r?.ok) {
+    toast(r?.error || '불러오기에 실패했어요', 'err');
+    renderList();
+    return;
+  }
+  const st = await chrome.storage.local.get(['repos', 'reposAt', 'login', 'avatar', 'counts']);
+  Object.assign(state, st);
+  tabCache.clear();
+  renderHeader();
+  renderList();
+}
+
+/* ---------- 목록 ---------- */
+function renderHeader() {
+  const av = $('#avatar');
+  if (state.avatar) { av.src = state.avatar; av.classList.remove('hidden'); }
+  $('#who').textContent = state.login
+    ? `@${state.login}${state.reposAt ? ` · ${ago(state.reposAt)} 동기화` : ''}`
+    : '';
+  const c = state.counts;
+  const total = state.repos.filter(r => !r.archived).length;
+  const login = encodeURIComponent(state.login);
+  $('#counts').innerHTML = (c ? `
+    <button class="count" data-url="https://github.com/search?q=is%3Aopen+is%3Aissue+archived%3Afalse+user%3A${login}&type=issues">열린 이슈 <b>${c.issues}</b></button>
+    <button class="count" data-url="https://github.com/search?q=is%3Aopen+is%3Apr+archived%3Afalse+user%3A${login}&type=pullrequests">열린 PR <b>${c.prs}</b></button>` : '')
+    + `<span class="count plain">레포 <b>${total}</b></span>`;
+}
+
+function filtered() {
+  const q = state.q.trim().toLowerCase();
+  const pinned = new Set(state.pins);
+  const list = state.repos.filter(x => {
+    switch (state.filter) {
+      case 'all': if (x.archived) return false; break;
+      case 'pinned': if (!pinned.has(x.full_name)) return false; break;
+      case 'public': if (x.private || x.archived) return false; break;
+      case 'private': if (!x.private || x.archived) return false; break;
+      case 'pages': if (!x.has_pages) return false; break;
+      case 'archived': if (!x.archived) return false; break;
+    }
+    if (!q) return true;
+    return [x.full_name, x.description, x.language, ...(x.topics || [])]
+      .some(v => v && v.toLowerCase().includes(q));
+  });
+  const time = r => (r.pushed_at ? new Date(r.pushed_at).getTime() : 0);
+  return list.sort((a, b) =>
+    (pinned.has(b.full_name) - pinned.has(a.full_name)) || (time(b) - time(a)));
+}
+
+function itemHTML(r, i) {
+  const pinned = state.pins.includes(r.full_name);
+  const name = r.owner === state.login ? r.name : r.full_name;
+  const lang = r.language
+    ? `<span class="lang"><i style="background:${LANG[r.language] || '#8b949e'}"></i>${esc(r.language)}</span>`
+    : '';
+  return `<li class="repo${i === state.sel ? ' sel' : ''}" data-full="${esc(r.full_name)}">
+    <button class="pin${pinned ? ' on' : ''}" title="${pinned ? '고정 해제' : '맨 위에 고정'}">${I.star}</button>
+    <div class="main">
+      <div class="row1"><span class="name">${esc(name)}</span>${badges(r)}</div>
+      ${r.description ? `<div class="desc">${esc(r.description)}</div>` : ''}
+      <div class="meta">${lang}<span>${ago(r.pushed_at)}</span>${r.stargazers_count ? `<span>★ ${r.stargazers_count}</span>` : ''}</div>
+    </div>
+    <button class="more" title="자세히 보기">${I.chev}</button>
+  </li>`;
+}
+
+function renderList() {
+  state.view = filtered();
+  if (state.sel >= state.view.length) state.sel = Math.max(0, state.view.length - 1);
+  $('#list').innerHTML = state.view.map(itemHTML).join('');
+  const em = $('#empty');
+  if (state.view.length) { em.classList.add('hidden'); return; }
+  em.classList.remove('hidden');
+  em.textContent = !state.repos.length ? '레포가 없어요. ↻ 로 새로고침해 보세요.'
+    : state.filter === 'pinned' && !state.q ? '★ 를 눌러 자주 쓰는 레포를 고정해 보세요.'
+    : '조건에 맞는 레포가 없어요.';
+}
+
+function paintSel() {
+  $$('#list .repo').forEach((li, i) => li.classList.toggle('sel', i === state.sel));
+  $$('#list .repo')[state.sel]?.scrollIntoView({ block: 'nearest' });
+}
+
+async function togglePin(full) {
+  const i = state.pins.indexOf(full);
+  if (i >= 0) state.pins.splice(i, 1); else state.pins.push(full);
+  await chrome.storage.sync.set({ pins: state.pins });
+  renderList();
+}
+
+$('#list').addEventListener('click', e => {
+  const li = e.target.closest('.repo');
+  if (!li) return;
+  const full = li.dataset.full;
+  if (e.target.closest('.pin')) return togglePin(full);
+  if (e.target.closest('.more')) return openDetail(full);
+  openUrl(findRepo(full).html_url, !(e.ctrlKey || e.metaKey));
+});
+$('#list').addEventListener('auxclick', e => {
+  const li = e.target.closest('.repo');
+  if (e.button === 1 && li) openUrl(findRepo(li.dataset.full).html_url, false);
+});
+
+$('#q').addEventListener('input', e => {
+  state.q = e.target.value;
+  state.sel = 0;
+  renderList();
+});
+$('#q').addEventListener('keydown', e => {
+  const n = state.view.length;
+  if (e.key === 'ArrowDown') { state.sel = Math.min(n - 1, state.sel + 1); paintSel(); e.preventDefault(); }
+  else if (e.key === 'ArrowUp') { state.sel = Math.max(0, state.sel - 1); paintSel(); e.preventDefault(); }
+  else if (e.key === 'Enter') {
+    const r = state.view[state.sel];
+    if (!r) return;
+    if (e.shiftKey) openDetail(r.full_name);
+    else openUrl(r.html_url, !e.ctrlKey);
+  }
+});
+
+$('#filters').addEventListener('click', e => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  state.filter = b.dataset.f;
+  state.sel = 0;
+  $$('#filters .chip').forEach(c => c.classList.toggle('on', c === b));
+  renderList();
+});
+
+$('#btn-refresh').onclick = refresh;
+$('#btn-settings').onclick = () => openSettings(false);
+$('#btn-new').onclick = openNew;
+
+// data-url 이 붙은 건 전부 새 탭으로
+document.addEventListener('click', e => {
+  const a = e.target.closest('[data-url]');
+  if (!a) return;
+  e.preventDefault();
+  openUrl(a.dataset.url, !(e.ctrlKey || e.metaKey));
+});
+
+$$('[data-back]').forEach(b => b.addEventListener('click', () => {
+  show('v-list');
+  renderHeader();
+  renderList();
+  $('#q').focus();
+}));
+
+/* ---------- 상세 ---------- */
+function openDetail(full) {
+  state.current = findRepo(full);
+  if (!state.current) return;
+  show('v-detail');
+  renderDetailHead();
+  $$('#d-tabs button').forEach(b => { b.textContent = b.textContent.replace(/\s\d+$/, ''); });
+  setTab('commits');
+}
+
+function renderDetailHead() {
+  const r = state.current;
+  $('#d-name').textContent = r.full_name;
+  $('#d-badges').innerHTML = badges(r);
+  const desc = $('#d-desc');
+  desc.textContent = r.description || '설명 없음';
+  desc.classList.toggle('muted', !r.description);
+  $('#d-topics').innerHTML = (r.topics || []).map(t => `<span class="topic">${esc(t)}</span>`).join('');
+  const u = r.html_url;
+  $('#d-links').innerHTML = [
+    ['코드', u], ['이슈', `${u}/issues`], ['PR', `${u}/pulls`], ['Actions', `${u}/actions`], ['설정', `${u}/settings`],
+    ...(r.homepage ? [['웹사이트', r.homepage]] : [])
+  ].map(([t, url]) => `<button class="link" data-url="${esc(url)}">${t}</button>`).join('');
+}
+$('#d-open').onclick = () => state.current && openUrl(state.current.html_url);
+
+$('#d-tabs').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b) setTab(b.dataset.tab);
+});
+
+function setTabCount(tab, n) {
+  const b = $(`#d-tabs button[data-tab="${tab}"]`);
+  if (b) b.textContent = `${b.textContent.replace(/\s\d+$/, '')} ${n}`;
+}
+
+async function setTab(tab) {
+  state.tab = tab;
+  $$('#d-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const body = $('#d-body');
+  body.scrollTop = 0;
+  if (tab === 'manage') { renderManage(); return; }
+  const full = state.current.full_name;
+  const key = `${full}|${tab}`;
+  if (tabCache.has(key)) { body.innerHTML = tabCache.get(key); return; }
+  body.innerHTML = '<div class="loading"><span class="spinner"></span>불러오는 중…</div>';
+  const still = () => state.current?.full_name === full && state.tab === tab;
+  try {
+    const html = await loaders[tab](state.current);
+    tabCache.set(key, html);
+    if (still()) body.innerHTML = html;
+  } catch (e) {
+    if (still()) body.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+const PAGES_STATUS = {
+  built: ['배포 완료', 'ok'], success: ['배포 완료', 'ok'],
+  building: ['배포 중', 'wait'], in_progress: ['배포 중', 'wait'], queued: ['대기 중', 'wait'], pending: ['대기 중', 'wait'],
+  errored: ['실패', 'bad'], failure: ['실패', 'bad'], error: ['실패', 'bad'],
+  inactive: ['비활성', ''], null: ['알 수 없음', '']
+};
+
+const loaders = {
+  async commits(r) {
+    try {
+      const list = await gh(`/repos/${r.full_name}/commits?per_page=10`);
+      if (!list.length) return empty('커밋이 없어요');
+      return list.map(c => {
+        const msg = c.commit.message.split('\n')[0];
+        const who = c.author?.login || c.commit.author?.name || '';
+        return `<div class="item" data-url="${esc(c.html_url)}">
+          <div class="t">${esc(msg)}</div>
+          <div class="s"><code>${c.sha.slice(0, 7)}</code> · ${esc(who)} · ${ago(c.commit.author?.date)}</div>
+        </div>`;
+      }).join('');
+    } catch (e) {
+      if (e.status === 409) return empty('아직 커밋이 없는 빈 레포예요');
+      throw e;
+    }
+  },
+
+  async issues(r) {
+    const newBtn = `<button class="btn small" data-url="${esc(r.html_url)}/issues/new">+ 새 이슈</button>`;
+    let list;
+    try {
+      list = (await gh(`/repos/${r.full_name}/issues?state=open&per_page=30&sort=updated`)).filter(i => !i.pull_request);
+    } catch (e) {
+      if (e.status === 410) return empty('이 레포는 이슈 기능이 꺼져 있어요');
+      throw e;
+    }
+    setTabCount('issues', list.length);
+    if (!list.length) return empty('열린 이슈가 없어요 🎉', `<div class="mt">${newBtn}</div>`);
+    return `<div class="bar">${newBtn}</div>` + list.map(i => {
+      const labels = (i.labels || []).slice(0, 3)
+        .map(l => `<span class="label" style="--c:#${esc(l.color || '8b949e')}">${esc(l.name)}</span>`).join('');
+      return `<div class="item" data-url="${esc(i.html_url)}">
+        <div class="t"><span class="num">#${i.number}</span> ${esc(i.title)}</div>
+        <div class="s">${esc(i.user?.login)} · ${ago(i.updated_at)}${i.comments ? ` · 💬 ${i.comments}` : ''} ${labels}</div>
+      </div>`;
+    }).join('');
+  },
+
+  async pulls(r) {
+    const list = await gh(`/repos/${r.full_name}/pulls?state=open&per_page=30&sort=updated`);
+    setTabCount('pulls', list.length);
+    const cmp = `<button class="btn small" data-url="${esc(r.html_url)}/compare">+ 새 PR</button>`;
+    if (!list.length) return empty('열린 PR이 없어요', `<div class="mt">${cmp}</div>`);
+    return `<div class="bar">${cmp}</div>` + list.map(p => `
+      <div class="item" data-url="${esc(p.html_url)}">
+        <div class="t"><span class="num">#${p.number}</span> ${esc(p.title)}${p.draft ? ' <span class="badge">draft</span>' : ''}</div>
+        <div class="s">${esc(p.user?.login)} · <code>${esc(p.head?.ref)}</code> → <code>${esc(p.base?.ref)}</code> · ${ago(p.updated_at)}</div>
+      </div>`).join('');
+  },
+
+  async pages(r) {
+    const settings = `<button class="btn small" data-url="${esc(r.html_url)}/settings/pages">Pages 설정</button>`;
+    let p;
+    try {
+      p = await gh(`/repos/${r.full_name}/pages`);
+    } catch (e) {
+      if (e.status === 404) return empty('GitHub Pages가 꺼져 있어요', `<div class="mt">${settings}</div>`);
+      throw e;
+    }
+    let build = null;
+    try {
+      if (p.build_type === 'workflow') {
+        const deps = await gh(`/repos/${r.full_name}/deployments?environment=github-pages&per_page=1`);
+        if (deps[0]) {
+          const sts = await gh(`/repos/${r.full_name}/deployments/${deps[0].id}/statuses?per_page=1`);
+          build = { status: sts[0]?.state || 'pending', at: sts[0]?.created_at || deps[0].created_at, sha: deps[0].sha };
+        }
+      } else {
+        const b = await gh(`/repos/${r.full_name}/pages/builds/latest`);
+        build = { status: b.status, at: b.created_at, error: b.error?.message, sha: b.commit };
+      }
+    } catch { /* 권한 없으면 상태만 생략 */ }
+
+    const [label, cls] = PAGES_STATUS[build?.status ?? p.status] || [build?.status || p.status || '알 수 없음', ''];
+    const src = p.build_type === 'workflow'
+      ? 'GitHub Actions'
+      : `${esc(p.source?.branch || '')} ${esc(p.source?.path || '')}`;
+    return `<div class="pages-box">
+      <div class="pages-row"><span class="pill ${cls}">${label}</span>${build?.at ? `<span class="muted">${ago(build.at)}</span>` : ''}</div>
+      ${build?.error ? `<div class="err">${esc(build.error)}</div>` : ''}
+      <div class="kv"><span>주소</span><a href="#" data-url="${esc(p.html_url)}">${esc(p.html_url)}</a></div>
+      <div class="kv"><span>소스</span><b>${src}</b></div>
+      ${build?.sha ? `<div class="kv"><span>커밋</span><code>${esc(String(build.sha).slice(0, 7))}</code></div>` : ''}
+      ${p.https_enforced ? '<div class="kv"><span>HTTPS</span><b>강제 적용</b></div>' : ''}
+      <div class="mt row">
+        <button class="btn small primary" data-url="${esc(p.html_url)}">사이트 열기</button>
+        ${settings}
+        ${p.build_type === 'workflow' ? `<button class="btn small" data-url="${esc(r.html_url)}/actions">Actions</button>` : ''}
+      </div>
+    </div>`;
+  }
+};
+
+/* ---------- 관리 탭 ---------- */
+function renderManage() {
+  const r = state.current;
+  const dis = r.archived ? 'disabled' : '';
+  $('#d-body').innerHTML = `<div class="form compact">
+    ${r.archived ? '<div class="note">보관된 레포는 읽기 전용이라 수정할 수 없어요. 먼저 보관을 해제하세요.</div>' : ''}
+    <label class="field"><span>설명</span><textarea id="m-desc" rows="2" maxlength="350" ${dis}>${esc(r.description)}</textarea></label>
+    <label class="field"><span>웹사이트</span><input id="m-home" placeholder="https://" value="${esc(r.homepage)}" ${dis}></label>
+    <label class="field"><span>토픽 <em>쉼표·띄어쓰기로 구분 · 소문자/숫자/하이픈</em></span><input id="m-topics" value="${esc((r.topics || []).join(', '))}" ${dis} spellcheck="false"></label>
+    <button id="m-save" class="btn primary" ${dis}>저장</button>
+    <div class="danger-zone">
+      <div>
+        <b>${r.archived ? '보관 해제' : '보관하기 (Archive)'}</b>
+        <p>${r.archived ? '다시 수정하고 push할 수 있게 돼요.' : '레포가 읽기 전용이 돼요. 나중에 언제든 해제할 수 있어요.'}</p>
+      </div>
+      <button id="m-archive" class="btn ${r.archived ? '' : 'warn'}">${r.archived ? '보관 해제' : '보관하기'}</button>
+    </div>
+  </div>`;
+  $('#m-save').onclick = saveManage;
+  $('#m-archive').onclick = archiveClick;
+}
+
+async function saveManage() {
+  const r = state.current;
+  const btn = $('#m-save');
+  const desc = $('#m-desc').value.trim();
+  const home = $('#m-home').value.trim();
+  const topics = [...new Set($('#m-topics').value.toLowerCase().split(/[\s,]+/).filter(Boolean))];
+  const bad = topics.find(t => !/^[a-z0-9][a-z0-9-]{0,49}$/.test(t));
+  if (bad) return toast(`토픽 "${bad}"은(는) 쓸 수 없어요`, 'err');
+  if (topics.length > 20) return toast('토픽은 최대 20개까지예요', 'err');
+  if (home && !/^https?:\/\//i.test(home)) return toast('웹사이트는 http:// 또는 https://로 시작해야 해요', 'err');
+
+  const metaChanged = desc !== r.description || home !== r.homepage;
+  const topicsChanged = topics.join(',') !== (r.topics || []).join(',');
+  if (!metaChanged && !topicsChanged) return toast('바뀐 내용이 없어요');
+
+  busy(btn, true);
+  try {
+    if (metaChanged) {
+      const upd = await gh(`/repos/${r.full_name}`, { method: 'PATCH', body: { description: desc, homepage: home } });
+      Object.assign(r, slimRepo(upd));
+    }
+    if (topicsChanged) {
+      const t = await gh(`/repos/${r.full_name}/topics`, { method: 'PUT', body: { names: topics } });
+      r.topics = t.names;
+    }
+    await persistRepos();
+    renderDetailHead();
+    renderManage();
+    toast('저장했어요', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+    busy(btn, false);
+  }
+}
+
+let armTimer;
+function archiveClick(e) {
+  const btn = e.currentTarget;
+  const r = state.current;
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1';
+    btn.textContent = r.archived ? '한 번 더 눌러 해제' : '한 번 더 눌러 보관';
+    armTimer = setTimeout(() => {
+      delete btn.dataset.armed;
+      btn.textContent = r.archived ? '보관 해제' : '보관하기';
+    }, 3000);
+    return;
+  }
+  clearTimeout(armTimer);
+  doArchive(btn);
+}
+
+async function doArchive(btn) {
+  const r = state.current;
+  busy(btn, true);
+  try {
+    const upd = await gh(`/repos/${r.full_name}`, { method: 'PATCH', body: { archived: !r.archived } });
+    Object.assign(r, slimRepo(upd));
+    await persistRepos();
+    renderDetailHead();
+    renderManage();
+    toast(r.archived ? '보관했어요' : '보관을 해제했어요', 'ok');
+  } catch (e) {
+    toast(e.message, 'err');
+    busy(btn, false);
+  }
+}
+
+/* ---------- 새 레포 ---------- */
+function openNew() {
+  show('v-new');
+  $('#n-name').value = '';
+  $('#n-desc').value = '';
+  $('#n-hint').textContent = '';
+  $('#n-name').focus();
+}
+
+$('#n-name').addEventListener('input', () => {
+  const name = $('#n-name').value.trim();
+  const hint = $('#n-hint');
+  if (!name) { hint.textContent = ''; hint.className = 'hint'; return; }
+  const fixed = name.replace(/[^A-Za-z0-9._-]/g, '-');
+  const dup = state.repos.some(r => r.owner === state.login && r.name.toLowerCase() === fixed.toLowerCase());
+  if (dup) { hint.textContent = '이미 같은 이름의 레포가 있어요'; hint.className = 'hint err'; return; }
+  hint.className = 'hint';
+  hint.textContent = fixed !== name
+    ? `영문·숫자·. _ - 만 쓸 수 있어서 ${state.login}/${fixed} 로 만들어져요`
+    : `${state.login}/${fixed}`;
+});
+
+$('#n-create').onclick = async () => {
+  const btn = $('#n-create');
+  const name = $('#n-name').value.trim();
+  if (!name) return toast('이름을 입력해 주세요', 'err');
+  if (name === '.' || name === '..') return toast('쓸 수 없는 이름이에요', 'err');
+  busy(btn, true);
+  try {
+    const data = await gh('/user/repos', {
+      method: 'POST',
+      body: {
+        name,
+        description: $('#n-desc').value.trim(),
+        private: $('input[name="vis"]:checked').value === 'private',
+        auto_init: $('#n-readme').checked
+      }
+    });
+    const r = slimRepo(data);
+    if (!r.pushed_at) r.pushed_at = new Date().toISOString();
+    state.repos.unshift(r);
+    await persistRepos();
+    toast(`${r.full_name} 만들었어요`, 'ok');
+    openDetail(r.full_name);
+  } catch (e) {
+    toast(e.message, 'err');
+  } finally {
+    busy(btn, false);
+  }
+};
+
+/* ---------- 설정 ---------- */
+async function openSettings(first) {
+  show('v-settings');
+  $('#s-back').classList.toggle('hidden', first);
+  $('#s-help').open = first;
+  const { token } = await chrome.storage.local.get('token');
+  $('#s-token').value = '';
+  $('#s-token').placeholder = token ? '저장된 토큰 있음 · 바꾸려면 새로 입력' : 'github_pat_… 또는 ghp_…';
+  $('#s-remove').classList.toggle('hidden', !token);
+  setStatus(token && state.login ? `✓ @${state.login} 계정으로 연결돼 있어요` : '', 'ok');
+  if (first) $('#s-token').focus();
+}
+
+function setStatus(msg, kind = '') {
+  const s = $('#s-status');
+  s.textContent = msg;
+  s.className = `status ${kind}`;
+}
+
+$('#s-save').onclick = async () => {
+  const btn = $('#s-save');
+  const token = $('#s-token').value.trim();
+  if (!token) return setStatus('토큰을 입력해 주세요', 'err');
+  busy(btn, true);
+  setStatus('확인 중…');
+  try {
+    const me = await gh('/user', { token });
+    await chrome.storage.local.set({ token, login: me.login, avatar: me.avatar_url });
+    state.login = me.login;
+    state.avatar = me.avatar_url;
+    setStatus(`✓ @${me.login} 계정으로 연결됐어요`, 'ok');
+    $('#s-token').value = '';
+    show('v-list');
+    renderHeader();
+    await refresh();
+  } catch (e) {
+    setStatus(e.message, 'err');
+  } finally {
+    busy(btn, false);
+  }
+};
+$('#s-token').addEventListener('keydown', e => { if (e.key === 'Enter') $('#s-save').click(); });
+
+$('#s-remove').onclick = async () => {
+  await chrome.storage.local.remove(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts']);
+  await chrome.runtime.sendMessage({ type: 'badge' });
+  Object.assign(state, { repos: [], login: '', avatar: '', counts: null, reposAt: 0 });
+  tabCache.clear();
+  openSettings(true);
+  setStatus('토큰을 지웠어요', 'ok');
+};
+
+$('#s-badge').onchange = async e => {
+  await chrome.storage.sync.set({ showBadge: e.target.checked });
+  await chrome.runtime.sendMessage({ type: 'badge' });
+};
+
+init();
