@@ -14,6 +14,13 @@
   - PR: 열린 PR 목록 (브랜치 표시), 새 PR 버튼
   - Pages: 배포 상태(완료/진행 중/실패), 주소, 소스, 마지막 배포 시각
   - 관리: 설명·웹사이트·토픽 수정, 보관/보관 해제 (한 번 더 눌러야 실행돼요)
+- **Actions**
+  - 레포 목록의 이름 옆 점: 마지막 실행 상태 (초록 성공 · 빨강 실패 · 노랑 깜빡임 실행 중)
+  - ▶ 버튼 → 모아보기: 고정 레포와 최근 push한 레포의 실행을 한 화면에서 (필터: 전체 / 진행 중 / 실패)
+  - 상세 → Actions 탭: 최근 실행 15개, 수동 실행(workflow_dispatch)
+  - 실행마다: 펼치면 job별 결과와 실패한 step, 재실행(실패했으면 실패한 job만), 실행 중이면 취소
+  - 진행 중인 실행이 있으면 팝업이 8초마다 자동 갱신
+  - 실행이 끝나면 데스크톱 알림 (성공/실패, 누르면 해당 실행 페이지가 열려요). 고정 레포와 최근 3일 안에 push한 레포를 2분마다 확인해요
 - 새 레포 만들기 (공개/비공개, README 같이 만들기)
 - 아이콘 배지: 내 레포 전체의 열린 이슈+PR 개수 (15분마다 갱신, 설정에서 끌 수 있어요)
 
@@ -33,6 +40,7 @@ https://github.com/settings/personal-access-tokens/new
   - Issues: Read-only
   - Pull requests: Read-only
   - Pages: Read-only
+  - Actions: **Read and write** (실행 기록, 재실행, 취소, 수동 실행)
   - Deployments: Read-only
   - Metadata: Read-only (자동으로 켜져요)
 

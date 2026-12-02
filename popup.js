@@ -1,4 +1,4 @@
-import { gh, slimRepo } from './api.js';
+import { gh, slimRepo, slimRun } from './api.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -10,6 +10,8 @@ const I = {
   star: svg('<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>'),
   ext: svg('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
   chev: svg('<path d="M9 6l6 6-6 6"/>'),
+  chevDown: svg('<path d="M6 9l6 6 6-6"/>', 'width="14" height="14"'),
+  play: svg('<circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z" fill="currentColor"/>'),
   back: svg('<path d="M15 6l-6 6 6 6"/>'),
   refresh: svg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -27,7 +29,8 @@ const LANG = {
 const state = {
   repos: [], pins: [], login: '', avatar: '', counts: null, reposAt: 0,
   filter: 'all', q: '', sel: 0, view: [],
-  current: null, tab: 'commits', prevView: 'v-list'
+  current: null, tab: 'commits', prevView: 'v-list',
+  runs: {}, allRuns: [], aFilter: 'all'
 };
 const tabCache = new Map();
 
@@ -49,8 +52,10 @@ function openUrl(url, active = true) {
   chrome.tabs.create({ url, active });
 }
 function show(id) {
+  stopLive();
   $$('.view').forEach(v => v.classList.toggle('hidden', v.id !== id));
 }
+const visible = id => !$(`#${id}`).classList.contains('hidden');
 let toastTimer;
 function toast(msg, kind = '') {
   const t = $('#toast');
@@ -78,15 +83,19 @@ function badges(r) {
 /* ---------- 초기화 ---------- */
 async function init() {
   $('#btn-new').innerHTML = I.plus;
+  $('#btn-actions').innerHTML = I.play;
+  $('#a-refresh').innerHTML = I.refresh;
   $('#btn-refresh').innerHTML = I.refresh;
   $('#btn-settings').innerHTML = I.gear;
   $('#d-open').innerHTML = I.ext;
   $$('[data-back]').forEach(b => { b.innerHTML = I.back; });
 
-  const st = await chrome.storage.local.get(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts']);
-  const sy = await chrome.storage.sync.get(['pins', 'showBadge']);
+  const st = await chrome.storage.local.get(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts', 'runs']);
+  const sy = await chrome.storage.sync.get(['pins', 'showBadge', 'notifyActions']);
   state.pins = sy.pins || [];
+  state.runs = st.runs || {};
   $('#s-badge').checked = sy.showBadge !== false;
+  $('#s-notify').checked = sy.notifyActions !== false;
 
   if (!st.token) { openSettings(true); return; }
 
@@ -112,8 +121,8 @@ async function refresh() {
     renderList();
     return;
   }
-  const st = await chrome.storage.local.get(['repos', 'reposAt', 'login', 'avatar', 'counts']);
-  Object.assign(state, st);
+  const st = await chrome.storage.local.get(['repos', 'reposAt', 'login', 'avatar', 'counts', 'runs']);
+  Object.assign(state, st, { runs: st.runs || {} });
   tabCache.clear();
   renderHeader();
   renderList();
@@ -165,7 +174,7 @@ function itemHTML(r, i) {
   return `<li class="repo${i === state.sel ? ' sel' : ''}" data-full="${esc(r.full_name)}">
     <button class="pin${pinned ? ' on' : ''}" title="${pinned ? '고정 해제' : '맨 위에 고정'}">${I.star}</button>
     <div class="main">
-      <div class="row1"><span class="name">${esc(name)}</span>${badges(r)}</div>
+      <div class="row1"><span class="name">${esc(name)}</span>${runDot(state.runs[r.full_name])}${badges(r)}</div>
       ${r.description ? `<div class="desc">${esc(r.description)}</div>` : ''}
       <div class="meta">${lang}<span>${ago(r.pushed_at)}</span>${r.stargazers_count ? `<span>★ ${r.stargazers_count}</span>` : ''}</div>
     </div>
@@ -239,6 +248,15 @@ $('#filters').addEventListener('click', e => {
 $('#btn-refresh').onclick = refresh;
 $('#btn-settings').onclick = () => openSettings(false);
 $('#btn-new').onclick = openNew;
+$('#btn-actions').onclick = openAllActions;
+
+// 백그라운드가 Actions 상태를 갱신하면 목록의 점도 바로 갱신
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'local' && ch.runs) {
+    state.runs = ch.runs.newValue || {};
+    if (visible('v-list')) renderList();
+  }
+});
 
 // data-url 이 붙은 건 전부 새 탭으로
 document.addEventListener('click', e => {
@@ -296,7 +314,9 @@ async function setTab(tab) {
   $$('#d-tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const body = $('#d-body');
   body.scrollTop = 0;
+  stopLive();
   if (tab === 'manage') { renderManage(); return; }
+  if (tab === 'actions') { loadRepoActions(); return; }
   const full = state.current.full_name;
   const key = `${full}|${tab}`;
   if (tabCache.has(key)) { body.innerHTML = tabCache.get(key); return; }
@@ -412,6 +432,249 @@ const loaders = {
     </div>`;
   }
 };
+
+/* ---------- Actions ---------- */
+const RUN_ST = run => {
+  if (run.status !== 'completed') return run.status === 'in_progress' ? ['run', '실행 중'] : ['wait', '대기 중'];
+  return ({
+    success: ['ok', '성공'], failure: ['bad', '실패'], timed_out: ['bad', '시간 초과'], startup_failure: ['bad', '시작 실패'],
+    cancelled: ['off', '취소됨'], skipped: ['off', '건너뜀'], neutral: ['off', '중립'], stale: ['off', '만료'],
+    action_required: ['wait', '승인 필요']
+  })[run.conclusion] || ['off', run.conclusion || '알 수 없음'];
+};
+const EVENT = { push: 'push', pull_request: 'PR', workflow_dispatch: '수동', schedule: '예약', dynamic: '자동', release: '릴리스' };
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
+const expanded = new Set();
+const wfCache = new Map();
+let liveTimer;
+
+function runDot(run) {
+  if (!run) return '';
+  const [cls, label] = RUN_ST(run);
+  return `<span class="rundot st-${cls}" title="Actions: ${label} · ${esc(run.name)} · ${ago(run.updated_at)}"></span>`;
+}
+
+function dur(a, b) {
+  if (!a) return '';
+  const s = Math.max(0, Math.round(((b ? new Date(b) : Date.now()) - new Date(a)) / 1000));
+  if (s < 60) return `${s}초`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}분 ${s % 60}초`;
+  return `${Math.floor(m / 60)}시간 ${m % 60}분`;
+}
+
+function runHTML(run, showRepo) {
+  const [cls, label] = RUN_ST(run);
+  const live = run.status !== 'completed';
+  const failed = FAILED.has(run.conclusion);
+  const repoName = run.repo.split('/')[1] || run.repo;
+  const act = live
+    ? '<button class="mini" data-act="cancel" title="실행 취소">취소</button>'
+    : `<button class="mini" data-act="${failed ? 'rerun-failed' : 'rerun'}" title="${failed ? '실패한 job만 다시 실행' : '전체 다시 실행'}">재실행</button>`;
+  return `<div class="run${expanded.has(String(run.id)) ? ' open' : ''}" data-run="${run.id}" data-full="${esc(run.repo)}">
+    <div class="run-row">
+      <span class="st st-${cls}" title="${label}"></span>
+      <div class="run-main" data-url="${esc(run.url)}">
+        <div class="t">${showRepo ? `<span class="repo-tag">${esc(repoName)}</span>` : ''}${esc(run.title || run.name)}</div>
+        <div class="s">${esc(run.name)} · <code>${esc(run.branch || '')}</code> · ${EVENT[run.event] || esc(run.event)} · ${ago(run.created_at)} · ${live ? '⏱ ' : ''}${dur(run.started_at, live ? null : run.updated_at)}${run.attempt > 1 ? ` · ${run.attempt}회차` : ''}</div>
+      </div>
+      <div class="run-act">${act}<button class="mini icon-mini" data-act="jobs" title="job 보기">${I.chevDown}</button></div>
+    </div>
+    <div class="jobs${expanded.has(String(run.id)) ? '' : ' hidden'}"></div>
+  </div>`;
+}
+
+function jobHTML(j) {
+  const [cls, label] = RUN_ST(j);
+  const steps = j.steps || [];
+  const cur = j.status === 'in_progress' ? steps.find(s => s.status === 'in_progress') : null;
+  const bad = steps.filter(s => FAILED.has(s.conclusion));
+  return `<div class="job" data-url="${esc(j.html_url)}"><span class="st st-${cls}" title="${label}"></span><span class="jn">${esc(j.name)}</span><span class="jd">${dur(j.started_at, j.status === 'completed' ? j.completed_at : null)}</span></div>
+    ${cur ? `<div class="step">▸ ${esc(cur.name)}</div>` : ''}
+    ${bad.map(s => `<div class="step bad">✕ ${esc(s.name)}</div>`).join('')}`;
+}
+
+async function loadJobs(runEl) {
+  const box = $('.jobs', runEl);
+  if (!box.innerHTML.trim()) box.innerHTML = '<div class="loading sm"><span class="spinner"></span></div>';
+  try {
+    const d = await gh(`/repos/${runEl.dataset.full}/actions/runs/${runEl.dataset.run}/jobs?per_page=50`);
+    box.innerHTML = d.jobs.length ? d.jobs.map(jobHTML).join('') : '<div class="step">job 없음</div>';
+  } catch (e) {
+    box.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
+}
+
+function toggleJobs(runEl) {
+  const id = runEl.dataset.run;
+  const box = $('.jobs', runEl);
+  if (expanded.has(id)) {
+    expanded.delete(id);
+    runEl.classList.remove('open');
+    box.classList.add('hidden');
+    return;
+  }
+  expanded.add(id);
+  runEl.classList.add('open');
+  box.classList.remove('hidden');
+  loadJobs(runEl);
+}
+
+function reopenJobs(root) {
+  $$('.run.open', root).forEach(loadJobs);
+}
+
+function stopLive() { clearTimeout(liveTimer); }
+function scheduleLive(runs) {
+  stopLive();
+  // 진행 중인 실행이 있으면 8초마다 자동 갱신
+  if (runs.some(r => r.status !== 'completed')) liveTimer = setTimeout(reloadActions, 8000);
+}
+function reloadActions() {
+  if (visible('v-actions')) return loadAllActions(true);
+  if (visible('v-detail') && state.tab === 'actions') return loadRepoActions(true);
+}
+
+const NO_PERM = '토큰에 Actions 권한이 없어요. GitHub 토큰 설정에서 Actions: Read and write를 추가해 주세요.';
+
+async function loadRepoActions(silent = false) {
+  const r = state.current;
+  const full = r.full_name;
+  const body = $('#d-body');
+  if (!silent) {
+    expanded.clear();
+    body.innerHTML = '<div class="loading"><span class="spinner"></span>불러오는 중…</div>';
+  }
+  const still = () => state.current?.full_name === full && state.tab === 'actions' && visible('v-detail');
+  try {
+    let wfs = wfCache.get(full);
+    const [runsData, wfData] = await Promise.all([
+      gh(`/repos/${full}/actions/runs?per_page=15`),
+      wfs ? null : gh(`/repos/${full}/actions/workflows?per_page=50`)
+    ]);
+    if (wfData) {
+      wfs = wfData.workflows.filter(w => w.state === 'active');
+      wfCache.set(full, wfs);
+    }
+    if (!still()) return;
+    const runs = runsData.workflow_runs.map(slimRun);
+    const keepSel = $('#wf-sel')?.value;
+    const top = wfs.length ? `<div class="dispatch">
+        <select id="wf-sel">${wfs.map(w => `<option value="${w.id}">${esc(w.name)}</option>`).join('')}</select>
+        <button class="btn small primary" id="wf-run" title="${esc(r.default_branch)} 브랜치에서 실행">▶ 수동 실행</button>
+      </div>` : '';
+    body.innerHTML = top + (runs.length
+      ? runs.map(x => runHTML(x, false)).join('')
+      : empty(wfs.length ? '아직 실행 기록이 없어요' : '워크플로가 없어요',
+        `<div class="mt"><button class="btn small" data-url="${esc(r.html_url)}/actions/new">워크플로 만들기</button></div>`));
+    if (keepSel && $('#wf-sel')) $('#wf-sel').value = keepSel;
+    $('#wf-run')?.addEventListener('click', dispatchWorkflow);
+    reopenJobs(body);
+    scheduleLive(runs);
+  } catch (e) {
+    if (still() && !silent) body.innerHTML = `<div class="err">${esc(e.status === 403 ? NO_PERM : e.message)}</div>`;
+  }
+}
+
+async function dispatchWorkflow(e) {
+  const btn = e.currentTarget;
+  const r = state.current;
+  busy(btn, true);
+  try {
+    await gh(`/repos/${r.full_name}/actions/workflows/${$('#wf-sel').value}/dispatches`, {
+      method: 'POST', body: { ref: r.default_branch }
+    });
+    toast('실행 요청했어요. 곧 목록에 나타나요', 'ok');
+    chrome.runtime.sendMessage({ type: 'watchRepo', full: r.full_name });
+    setTimeout(reloadActions, 3000);
+  } catch (err) {
+    toast(err.status === 422 ? '이 워크플로는 수동 실행(workflow_dispatch)이 없거나 입력값이 필요해요' : err.message, 'err');
+  } finally {
+    busy(btn, false);
+  }
+}
+
+// 재실행 · 취소 · job 펼치기 (상세 탭, 모아보기 공용)
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const runEl = b.closest('.run');
+  const act = b.dataset.act;
+  if (act === 'jobs') return toggleJobs(runEl);
+  const { full, run } = runEl.dataset;
+  const path = { cancel: 'cancel', rerun: 'rerun', 'rerun-failed': 'rerun-failed-jobs' }[act];
+  busy(b, true);
+  try {
+    await gh(`/repos/${full}/actions/runs/${run}/${path}`, { method: 'POST' });
+    toast(act === 'cancel' ? '취소 요청했어요' : act === 'rerun-failed' ? '실패한 job을 다시 실행해요' : '다시 실행해요', 'ok');
+    chrome.runtime.sendMessage({ type: 'watchRepo', full });
+    setTimeout(reloadActions, 2500);
+  } catch (err) {
+    toast(err.status === 403 ? NO_PERM : err.message, 'err');
+    busy(b, false);
+  }
+});
+
+// 모아보기: 고정 레포 + 최근 push한 레포 8개
+function watchRepos() {
+  const alive = state.repos.filter(r => !r.archived);
+  const pinned = alive.filter(r => state.pins.includes(r.full_name));
+  const recent = alive.filter(r => !state.pins.includes(r.full_name)).slice(0, 8);
+  return [...pinned, ...recent].slice(0, 14);
+}
+
+function openAllActions() {
+  show('v-actions');
+  expanded.clear();
+  loadAllActions();
+}
+$('#a-refresh').onclick = () => loadAllActions();
+$('#a-filters').addEventListener('click', e => {
+  const b = e.target.closest('.chip');
+  if (!b) return;
+  state.aFilter = b.dataset.f;
+  $$('#a-filters .chip').forEach(c => c.classList.toggle('on', c === b));
+  renderAllRuns();
+});
+
+async function loadAllActions(silent = false) {
+  const box = $('#a-list');
+  const repos = watchRepos();
+  $('#a-sub').textContent = `고정 ${repos.filter(r => state.pins.includes(r.full_name)).length}개 + 최근 push한 레포 · 총 ${repos.length}개`;
+  if (!silent) box.innerHTML = '<div class="loading"><span class="spinner"></span>불러오는 중…</div>';
+  const btn = $('#a-refresh');
+  btn.classList.add('spinning');
+  const res = await Promise.allSettled(repos.map(r => gh(`/repos/${r.full_name}/actions/runs?per_page=4`)));
+  btn.classList.remove('spinning');
+  if (!visible('v-actions')) return;
+  const runs = [];
+  let denied = 0;
+  res.forEach(x => {
+    if (x.status === 'fulfilled') runs.push(...x.value.workflow_runs.map(slimRun));
+    else if (x.reason?.status === 403) denied++;
+  });
+  runs.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  state.allRuns = runs;
+  if (repos.length && denied === repos.length) {
+    box.innerHTML = `<div class="err">${NO_PERM}</div>`;
+    return;
+  }
+  renderAllRuns();
+  scheduleLive(runs);
+}
+
+function renderAllRuns() {
+  const f = state.aFilter;
+  const list = state.allRuns.filter(r =>
+    f === 'live' ? r.status !== 'completed'
+      : f === 'fail' ? FAILED.has(r.conclusion)
+        : true);
+  const box = $('#a-list');
+  box.innerHTML = list.length
+    ? list.slice(0, 40).map(r => runHTML(r, true)).join('')
+    : empty(f === 'live' ? '진행 중인 실행이 없어요' : f === 'fail' ? '최근 실패한 실행이 없어요 🎉' : '최근 실행 기록이 없어요');
+  reopenJobs(box);
+}
 
 /* ---------- 관리 탭 ---------- */
 function renderManage() {
@@ -605,6 +868,8 @@ $('#s-remove').onclick = async () => {
   openSettings(true);
   setStatus('토큰을 지웠어요', 'ok');
 };
+
+$('#s-notify').onchange = e => chrome.storage.sync.set({ notifyActions: e.target.checked });
 
 $('#s-badge').onchange = async e => {
   await chrome.storage.sync.set({ showBadge: e.target.checked });

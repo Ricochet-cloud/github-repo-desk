@@ -273,3 +273,63 @@ button.count:hover { border-color: var(--accent); color: var(--accent); }
 
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+
+/* ---------- Actions ---------- */
+.st {
+  width: 16px; height: 16px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: #fff; line-height: 1;
+}
+.st-ok { background: var(--ok); }
+.st-ok::after { content: "✓"; }
+.st-bad { background: var(--bad); }
+.st-bad::after { content: "✕"; }
+.st-off { background: var(--fg2); }
+.st-off::after { content: "–"; }
+.st-wait { background: var(--warn); }
+.st-wait::after { content: "•"; }
+.st-run { border: 2px solid var(--warn); border-top-color: transparent; animation: spin 1s linear infinite; }
+
+.rundot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+.rundot::after { content: none !important; }
+.rundot.st-run { border: 0; background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+
+.run { border-radius: 6px; }
+.run:hover, .run.open { background: var(--bg2); }
+.run-row { display: flex; align-items: flex-start; gap: 8px; padding: 7px 6px; }
+.run-row > .st { margin-top: 2px; }
+.run-main { flex: 1; min-width: 0; cursor: pointer; }
+.run-main .t { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-main .s { color: var(--fg2); font-size: 11px; margin-top: 1px; }
+.run-act { display: flex; gap: 3px; flex: none; opacity: .55; }
+.run:hover .run-act, .run.open .run-act { opacity: 1; }
+.mini {
+  border: 1px solid var(--line); background: var(--bg); border-radius: 5px;
+  font-size: 11px; padding: 0 7px; height: 22px;
+}
+.mini:hover { border-color: var(--accent); color: var(--accent); }
+.mini.busy { opacity: .45; }
+.icon-mini { width: 22px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.icon-mini svg { transition: transform .15s; }
+.run.open .icon-mini svg { transform: rotate(180deg); }
+.repo-tag {
+  font-size: 10.5px; background: var(--accent-bg); color: var(--accent);
+  border-radius: 4px; padding: 0 5px; margin-right: 6px; font-weight: 600;
+}
+.jobs { padding: 0 8px 8px 30px; }
+.job { display: flex; align-items: center; gap: 7px; padding: 3px 5px; font-size: 12px; cursor: pointer; border-radius: 4px; }
+.job:hover { background: var(--bg3); }
+.job .st { width: 13px; height: 13px; font-size: 8px; }
+.job .st-run { border-width: 2px; }
+.jn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jd { color: var(--fg2); font-size: 11px; flex: none; }
+.step { font-size: 11px; color: var(--fg2); padding: 0 5px 2px 25px; }
+.step.bad { color: var(--bad); }
+.loading.sm { padding: 6px 0; }
+.dispatch { display: flex; gap: 6px; padding: 4px 4px 8px; }
+.dispatch select {
+  flex: 1; min-width: 0; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg2); color: var(--fg); font: inherit; font-size: 12px;
+}
+.check small { margin-left: 2px; font-size: 11px; }

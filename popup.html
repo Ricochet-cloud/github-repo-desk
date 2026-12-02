@@ -19,6 +19,7 @@
         </div>
       </div>
       <div class="actions">
+        <button class="icon" id="btn-actions" title="Actions 한눈에 보기"></button>
         <button class="icon" id="btn-new" title="새 레포 만들기"></button>
         <button class="icon" id="btn-refresh" title="새로고침"></button>
         <button class="icon" id="btn-settings" title="설정"></button>
@@ -59,10 +60,29 @@
       <button data-tab="commits" class="on">커밋</button>
       <button data-tab="issues">이슈</button>
       <button data-tab="pulls">PR</button>
+      <button data-tab="actions">Actions</button>
       <button data-tab="pages">Pages</button>
       <button data-tab="manage">관리</button>
     </nav>
     <div class="d-body" id="d-body"></div>
+  </section>
+
+  <!-- Actions 모아보기 -->
+  <section id="v-actions" class="view hidden">
+    <header class="sub-top">
+      <button class="icon back" data-back title="뒤로"></button>
+      <div class="d-title">
+        <div class="title">Actions</div>
+        <div class="sub" id="a-sub">고정 레포 + 최근 push한 레포</div>
+      </div>
+      <button class="icon" id="a-refresh" title="새로고침"></button>
+    </header>
+    <div class="chips" id="a-filters">
+      <button data-f="all" class="chip on">전체</button>
+      <button data-f="live" class="chip">진행 중</button>
+      <button data-f="fail" class="chip">실패</button>
+    </div>
+    <div class="d-body" id="a-list"></div>
   </section>
 
   <!-- 새 레포 -->
@@ -104,6 +124,7 @@
       </div>
       <div id="s-status" class="status"></div>
       <label class="check"><input type="checkbox" id="s-badge"> 아이콘에 열린 이슈+PR 개수 표시</label>
+      <label class="check"><input type="checkbox" id="s-notify"> Actions 실행이 끝나면 알림 <small class="muted">고정 레포 + 최근 3일 안에 push한 레포</small></label>
       <details class="help" id="s-help">
         <summary>토큰 만드는 법</summary>
         <ol>
@@ -116,6 +137,7 @@
               <li>Issues: Read-only</li>
               <li>Pull requests: Read-only</li>
               <li>Pages: Read-only</li>
+              <li>Actions: <b>Read and write</b> <small>실행 기록·재실행·취소·수동 실행</small></li>
               <li>Deployments: Read-only <small>Actions로 배포하는 Pages 상태</small></li>
               <li>Metadata: Read-only <small>자동</small></li>
             </ul>

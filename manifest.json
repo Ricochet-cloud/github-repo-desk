@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Repo Desk – 내 GitHub 레포 관리",
   "short_name": "Repo Desk",
-  "version": "1.0.0",
-  "description": "내 GitHub 레포를 팝업에서 한눈에 보고, 검색·고정·이슈/PR·Pages 상태 확인·설명/토픽 수정·보관까지.",
+  "version": "1.1.0",
+  "description": "내 GitHub 레포를 팝업에서 한눈에 보고, 검색·고정·이슈/PR·Actions·Pages 상태 확인·설명/토픽 수정·보관까지.",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Repo Desk",
@@ -23,6 +23,6 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["storage", "alarms"],
+  "permissions": ["storage", "alarms", "notifications"],
   "host_permissions": ["https://api.github.com/*"]
 }

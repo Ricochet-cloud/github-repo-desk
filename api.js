@@ -110,3 +110,21 @@ export async function searchCount(q) {
   const d = await gh(`/search/issues?q=${encodeURIComponent(q)}&per_page=1`);
   return d.total_count;
 }
+
+export function slimRun(w) {
+  return {
+    id: w.id,
+    name: w.name,
+    title: w.display_title,
+    status: w.status,
+    conclusion: w.conclusion,
+    branch: w.head_branch,
+    event: w.event,
+    url: w.html_url,
+    created_at: w.created_at,
+    updated_at: w.updated_at,
+    started_at: w.run_started_at,
+    attempt: w.run_attempt || 1,
+    repo: w.repository?.full_name || ''
+  };
+}
