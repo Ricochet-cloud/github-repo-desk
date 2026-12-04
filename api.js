@@ -34,6 +34,26 @@ function errorMessage(status, data, res) {
   return m || `요청 실패 (${status})`;
 }
 
+// GitHub이 응답 헤더로 토큰 만료일을 알려줌 (만료 없는 토큰이면 헤더 없음)
+export function parseTokenExpiry(h) {
+  const m = String(h || '').trim().match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2})?)\s*(UTC|Z|[+-]\d{2}:?\d{2})?$/);
+  if (!m) return 0;
+  let tz = m[3] || 'Z';
+  if (tz === 'UTC') tz = 'Z';
+  if (/^[+-]\d{4}$/.test(tz)) tz = `${tz.slice(0, 3)}:${tz.slice(3)}`;
+  const t = Date.parse(`${m[1]}T${m[2]}${tz}`);
+  return Number.isNaN(t) ? 0 : t;
+}
+
+let lastExp = null;
+function rememberTokenExpiry(res) {
+  if (!res.ok) return;
+  const exp = parseTokenExpiry(res.headers.get('github-authentication-token-expiration'));
+  if (exp === lastExp) return;
+  lastExp = exp;
+  chrome.storage.local.set({ tokenExp: exp });
+}
+
 export async function request(path, { method = 'GET', body, token } = {}) {
   token = token ?? (await getToken());
   if (!token) throw new GhError(0, '토큰이 설정되지 않았어요.');
@@ -53,6 +73,7 @@ export async function request(path, { method = 'GET', body, token } = {}) {
   } catch {
     throw new GhError(-1, '네트워크에 연결할 수 없어요.');
   }
+  rememberTokenExpiry(res);
   let data = null;
   if (res.status !== 204) {
     try { data = await res.json(); } catch { /* 본문 없음 */ }

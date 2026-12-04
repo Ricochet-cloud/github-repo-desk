@@ -30,8 +30,11 @@ const state = {
   repos: [], pins: [], login: '', avatar: '', counts: null, reposAt: 0,
   filter: 'all', q: '', sel: 0, view: [],
   current: null, tab: 'commits', prevView: 'v-list',
-  runs: {}, allRuns: [], aFilter: 'all'
+  runs: {}, allRuns: [], aFilter: 'all',
+  groups: {}, baseDir: '', tokenExp: 0
 };
+const DEFAULT_DIR = '$env:USERPROFILE\\Downloads';
+const FILTERS = [['all', '전체'], ['pinned', '★ 고정'], ['public', '공개'], ['private', '비공개'], ['pages', 'Pages'], ['archived', '보관됨']];
 const tabCache = new Map();
 
 /* ---------- 유틸 ---------- */
@@ -90,12 +93,18 @@ async function init() {
   $('#d-open').innerHTML = I.ext;
   $$('[data-back]').forEach(b => { b.innerHTML = I.back; });
 
-  const st = await chrome.storage.local.get(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts', 'runs']);
-  const sy = await chrome.storage.sync.get(['pins', 'showBadge', 'notifyActions']);
+  const st = await chrome.storage.local.get(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts', 'runs', 'tokenExp']);
+  const sy = await chrome.storage.sync.get(['pins', 'showBadge', 'notifyActions', 'badgeFail', 'groups', 'baseDir', 'lastFilter']);
   state.pins = sy.pins || [];
   state.runs = st.runs || {};
+  state.groups = sy.groups || (await chrome.storage.local.get('groups')).groups || {};
+  state.baseDir = sy.baseDir || '';
+  state.tokenExp = st.tokenExp || 0;
+  state.filter = sy.lastFilter || 'all';
   $('#s-badge').checked = sy.showBadge !== false;
   $('#s-notify').checked = sy.notifyActions !== false;
+  $('#s-badgefail').checked = sy.badgeFail !== false;
+  $('#s-dir').value = state.baseDir;
 
   if (!st.token) { openSettings(true); return; }
 
@@ -105,6 +114,7 @@ async function init() {
   });
   show('v-list');
   renderHeader();
+  renderFilters();
   renderList();
   $('#q').focus();
   if (!st.reposAt || Date.now() - st.reposAt > 60_000) refresh();
@@ -121,8 +131,8 @@ async function refresh() {
     renderList();
     return;
   }
-  const st = await chrome.storage.local.get(['repos', 'reposAt', 'login', 'avatar', 'counts', 'runs']);
-  Object.assign(state, st, { runs: st.runs || {} });
+  const st = await chrome.storage.local.get(['repos', 'reposAt', 'login', 'avatar', 'counts', 'runs', 'tokenExp']);
+  Object.assign(state, st, { runs: st.runs || {}, tokenExp: st.tokenExp || 0 });
   tabCache.clear();
   renderHeader();
   renderList();
@@ -142,6 +152,36 @@ function renderHeader() {
     <button class="count" data-url="https://github.com/search?q=is%3Aopen+is%3Aissue+archived%3Afalse+user%3A${login}&type=issues">열린 이슈 <b>${c.issues}</b></button>
     <button class="count" data-url="https://github.com/search?q=is%3Aopen+is%3Apr+archived%3Afalse+user%3A${login}&type=pullrequests">열린 PR <b>${c.prs}</b></button>` : '')
     + `<span class="count plain">레포 <b>${total}</b></span>`;
+  renderBanner();
+}
+
+function expInfo() {
+  if (!state.tokenExp) return null;
+  const ms = state.tokenExp - Date.now();
+  return { ms, days: Math.floor(ms / 86400e3), date: new Date(state.tokenExp).toLocaleDateString('ko-KR') };
+}
+
+function renderBanner() {
+  const b = $('#banner');
+  const e = expInfo();
+  if (!e || e.days > 7) { b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  b.classList.toggle('bad', e.ms <= 0);
+  b.innerHTML = `${e.ms <= 0 ? '토큰이 만료됐어요' : e.days < 1 ? '토큰이 오늘 만료돼요' : `토큰이 ${e.days}일 뒤 만료돼요`} (${e.date})
+    <button class="link" data-url="https://github.com/settings/personal-access-tokens">토큰 관리</button>`;
+}
+
+function groupNames() {
+  const count = {};
+  Object.values(state.groups).flat().forEach(g => { count[g] = (count[g] || 0) + 1; });
+  return Object.keys(count).sort((a, b) => count[b] - count[a] || a.localeCompare(b, 'ko'));
+}
+
+function renderFilters() {
+  const names = groupNames();
+  if (state.filter.startsWith('g:') && !names.includes(state.filter.slice(2))) state.filter = 'all';
+  $('#filters').innerHTML = FILTERS.map(([f, t]) => `<button data-f="${f}" class="chip${state.filter === f ? ' on' : ''}">${t}</button>`).join('')
+    + names.map(g => `<button data-f="g:${esc(g)}" class="chip group${state.filter === `g:${g}` ? ' on' : ''}">#${esc(g)}</button>`).join('');
 }
 
 function filtered() {
@@ -155,9 +195,11 @@ function filtered() {
       case 'private': if (!x.private || x.archived) return false; break;
       case 'pages': if (!x.has_pages) return false; break;
       case 'archived': if (!x.archived) return false; break;
+      default:
+        if (state.filter.startsWith('g:') && !(state.groups[x.full_name] || []).includes(state.filter.slice(2))) return false;
     }
     if (!q) return true;
-    return [x.full_name, x.description, x.language, ...(x.topics || [])]
+    return [x.full_name, x.description, x.language, ...(x.topics || []), ...(state.groups[x.full_name] || [])]
       .some(v => v && v.toLowerCase().includes(q));
   });
   const time = r => (r.pushed_at ? new Date(r.pushed_at).getTime() : 0);
@@ -176,7 +218,7 @@ function itemHTML(r, i) {
     <div class="main">
       <div class="row1"><span class="name">${esc(name)}</span>${runDot(state.runs[r.full_name])}${badges(r)}</div>
       ${r.description ? `<div class="desc">${esc(r.description)}</div>` : ''}
-      <div class="meta">${lang}<span>${ago(r.pushed_at)}</span>${r.stargazers_count ? `<span>★ ${r.stargazers_count}</span>` : ''}</div>
+      <div class="meta">${lang}<span>${ago(r.pushed_at)}</span>${r.stargazers_count ? `<span>★ ${r.stargazers_count}</span>` : ''}${(state.groups[r.full_name] || []).map(g => `<span class="gtag">#${esc(g)}</span>`).join('')}</div>
     </div>
     <button class="more" title="자세히 보기">${I.chev}</button>
   </li>`;
@@ -242,6 +284,7 @@ $('#filters').addEventListener('click', e => {
   state.filter = b.dataset.f;
   state.sel = 0;
   $$('#filters .chip').forEach(c => c.classList.toggle('on', c === b));
+  chrome.storage.sync.set({ lastFilter: state.filter });
   renderList();
 });
 
@@ -256,6 +299,10 @@ chrome.storage.onChanged.addListener((ch, area) => {
     state.runs = ch.runs.newValue || {};
     if (visible('v-list')) renderList();
   }
+  if (area === 'local' && ch.tokenExp) {
+    state.tokenExp = ch.tokenExp.newValue || 0;
+    renderBanner();
+  }
 });
 
 // data-url 이 붙은 건 전부 새 탭으로
@@ -269,6 +316,7 @@ document.addEventListener('click', e => {
 $$('[data-back]').forEach(b => b.addEventListener('click', () => {
   show('v-list');
   renderHeader();
+  renderFilters();
   renderList();
   $('#q').focus();
 }));
@@ -296,7 +344,77 @@ function renderDetailHead() {
     ['코드', u], ['이슈', `${u}/issues`], ['PR', `${u}/pulls`], ['Actions', `${u}/actions`], ['설정', `${u}/settings`],
     ...(r.homepage ? [['웹사이트', r.homepage]] : [])
   ].map(([t, url]) => `<button class="link" data-url="${esc(url)}">${t}</button>`).join('');
+  renderGroups();
 }
+
+/* ---------- 그룹 ---------- */
+function renderGroups() {
+  const r = state.current;
+  const mine = state.groups[r.full_name] || [];
+  const others = groupNames().filter(g => !mine.includes(g));
+  $('#d-groups').innerHTML = mine.map(g =>
+    `<span class="gchip">#${esc(g)}<button data-gdel="${esc(g)}" title="그룹에서 빼기">×</button></span>`).join('')
+    + `<input id="g-add" list="g-list" placeholder="+ 그룹 추가" maxlength="20" autocomplete="off">
+       <datalist id="g-list">${others.map(g => `<option value="${esc(g)}">`).join('')}</datalist>`;
+  $('#g-add').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); addGroup(e.target.value); }
+  });
+  $('#g-add').addEventListener('change', e => { if (others.includes(e.target.value.trim())) addGroup(e.target.value); });
+}
+
+async function saveGroups() {
+  try {
+    await chrome.storage.sync.set({ groups: state.groups });
+  } catch {
+    await chrome.storage.local.set({ groups: state.groups });
+    toast('그룹이 많아 이 브라우저에만 저장했어요', 'err');
+  }
+}
+
+async function addGroup(name) {
+  const g = name.trim().replace(/^#/, '').replace(/\s+/g, '-');
+  if (!g) return;
+  const full = state.current.full_name;
+  const list = state.groups[full] || [];
+  if (!list.includes(g)) state.groups[full] = [...list, g];
+  await saveGroups();
+  renderGroups();
+  $('#g-add').focus();
+}
+
+$('#d-groups').addEventListener('click', async e => {
+  const b = e.target.closest('[data-gdel]');
+  if (!b) return;
+  const full = state.current.full_name;
+  state.groups[full] = (state.groups[full] || []).filter(g => g !== b.dataset.gdel);
+  if (!state.groups[full].length) delete state.groups[full];
+  await saveGroups();
+  renderGroups();
+});
+
+/* ---------- 명령어 복사 (PowerShell) ---------- */
+function commandFor(kind, r) {
+  const base = (state.baseDir || DEFAULT_DIR).replace(/[\\/]+$/, '');
+  const dir = `${base}\\${r.name}`;
+  switch (kind) {
+    case 'clone': return `cd "${base}"\ngit clone ${r.html_url}.git`;
+    case 'pull': return `cd "${dir}"\ngit pull`;
+    case 'am': return `cd "${dir}"\ngit am (Get-ChildItem "$env:USERPROFILE\\Downloads\\*.patch" | Sort-Object LastWriteTime | Select-Object -Last 1).FullName\ngit push`;
+    default: return r.html_url;
+  }
+}
+
+$('#d-cmds').addEventListener('click', async e => {
+  const b = e.target.closest('[data-copy]');
+  if (!b) return;
+  const text = commandFor(b.dataset.copy, state.current);
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(b.dataset.copy === 'am' ? '복사했어요 · 다운로드 폴더의 가장 최근 .patch를 적용해요' : '복사했어요', 'ok');
+  } catch {
+    toast('복사에 실패했어요', 'err');
+  }
+});
 $('#d-open').onclick = () => state.current && openUrl(state.current.html_url);
 
 $('#d-tabs').addEventListener('click', e => {
@@ -827,6 +945,10 @@ async function openSettings(first) {
   $('#s-token').placeholder = token ? '저장된 토큰 있음 · 바꾸려면 새로 입력' : 'github_pat_… 또는 ghp_…';
   $('#s-remove').classList.toggle('hidden', !token);
   setStatus(token && state.login ? `✓ @${state.login} 계정으로 연결돼 있어요` : '', 'ok');
+  const ex = expInfo();
+  $('#s-exp').textContent = !token ? ''
+    : !ex ? '토큰 만료일: 없음 (또는 아직 확인 전)'
+    : ex.ms <= 0 ? `토큰 만료일: ${ex.date} · 만료됨` : `토큰 만료일: ${ex.date} · ${ex.days < 1 ? '오늘 만료' : `${ex.days}일 남음`}`;
   if (first) $('#s-token').focus();
 }
 
@@ -861,7 +983,7 @@ $('#s-save').onclick = async () => {
 $('#s-token').addEventListener('keydown', e => { if (e.key === 'Enter') $('#s-save').click(); });
 
 $('#s-remove').onclick = async () => {
-  await chrome.storage.local.remove(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts']);
+  await chrome.storage.local.remove(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts', 'runs', 'runStates', 'runsAt', 'tokenExp']);
   await chrome.runtime.sendMessage({ type: 'badge' });
   Object.assign(state, { repos: [], login: '', avatar: '', counts: null, reposAt: 0 });
   tabCache.clear();
@@ -870,6 +992,12 @@ $('#s-remove').onclick = async () => {
 };
 
 $('#s-notify').onchange = e => chrome.storage.sync.set({ notifyActions: e.target.checked });
+$('#s-badgefail').onchange = e => chrome.storage.sync.set({ badgeFail: e.target.checked });
+$('#s-dir').onchange = e => {
+  state.baseDir = e.target.value.trim();
+  chrome.storage.sync.set({ baseDir: state.baseDir });
+  toast('저장했어요', 'ok');
+};
 
 $('#s-badge').onchange = async e => {
   await chrome.storage.sync.set({ showBadge: e.target.checked });

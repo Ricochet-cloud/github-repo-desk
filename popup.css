@@ -333,3 +333,44 @@ button.count:hover { border-color: var(--accent); color: var(--accent); }
   background: var(--bg2); color: var(--fg); font: inherit; font-size: 12px;
 }
 .check small { margin-left: 2px; font-size: 11px; }
+
+/* ---------- v1.2: 그룹 · 배너 · 복사 ---------- */
+.banner {
+  margin: 0 12px 8px; padding: 6px 10px; border-radius: var(--radius); font-size: 12px;
+  background: var(--warn-bg); color: var(--warn); display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.banner.bad { background: var(--bad-bg); color: var(--bad); }
+.banner .link { background: transparent; color: inherit; border-color: currentColor; flex: none; }
+
+.chip.group { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.chip.group.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.gtag { color: var(--accent); }
+
+.groups { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; }
+.gchip {
+  display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; padding: 1px 4px 1px 8px;
+  border-radius: 999px; background: var(--accent); color: #fff;
+}
+.gchip button {
+  border: 0; background: transparent; color: #fff; width: 16px; height: 16px; border-radius: 50%;
+  line-height: 1; padding: 0; font-size: 13px; opacity: .8;
+}
+.gchip button:hover { background: rgba(255,255,255,.25); opacity: 1; }
+#g-add {
+  width: 92px; font-size: 11.5px; padding: 2px 8px; border-radius: 999px;
+  border: 1px dashed var(--line); background: transparent; outline: none;
+}
+#g-add:focus { border-style: solid; border-color: var(--accent); width: 130px; }
+
+.cmds { display: flex; align-items: center; gap: 4px; margin-top: 6px; flex-wrap: wrap; }
+.cmds-label { font-size: 11.5px; color: var(--fg2); margin-right: 2px; }
+.cmds .link { font-size: 11.5px; padding: 1px 8px; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+
+.small { font-size: 11.5px; }
+.tips ul { padding-left: 16px; margin: 6px 0 0; }
+.tips li { margin: 3px 0; }
+kbd {
+  font: 11px ui-monospace, Consolas, monospace; padding: 0 5px; border: 1px solid var(--line);
+  border-bottom-width: 2px; border-radius: 4px; background: var(--bg);
+}
+#filters { flex-wrap: wrap; row-gap: 4px; }

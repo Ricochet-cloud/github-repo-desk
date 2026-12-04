@@ -25,7 +25,7 @@ function refresh() {
 async function doRefresh() {
   const token = await getToken();
   if (!token) {
-    await paintBadge(null);
+    await chrome.action.setBadgeText({ text: '' });
     return { ok: false, error: '토큰이 없어요.' };
   }
   try {
@@ -43,8 +43,8 @@ async function doRefresh() {
     await chrome.storage.local.set({
       repos, reposAt: Date.now(), login: me.login, avatar: me.avatar_url, counts
     });
-    await paintBadge(counts);
     await watchActions();
+    await paintBadge();
     return { ok: true };
   } catch (e) {
     if (e.status === 401) {
@@ -55,21 +55,37 @@ async function doRefresh() {
   }
 }
 
-async function paintBadge(counts) {
-  const { showBadge = true } = await chrome.storage.sync.get('showBadge');
+// 배지 우선순위: 토큰 오류(!) > Actions 실패(빨강 ✕) > 열린 이슈+PR 개수(파랑)
+async function paintBadge() {
+  const { counts = null, runs = {} } = await chrome.storage.local.get(['counts', 'runs']);
+  const { showBadge = true, badgeFail = true } = await chrome.storage.sync.get(['showBadge', 'badgeFail']);
+  const failing = Object.entries(runs)
+    .filter(([, r]) => r.status === 'completed' && FAILED.has(r.conclusion)
+      && Date.now() - new Date(r.updated_at) < 3 * 86400e3)
+    .map(([full]) => full.split('/')[1]);
   const n = counts ? counts.issues + counts.prs : 0;
-  await chrome.action.setBadgeText({ text: showBadge && n > 0 ? (n > 99 ? '99+' : String(n)) : '' });
-  await chrome.action.setBadgeBackgroundColor({ color: '#1f6feb' });
+  let text = '';
+  let color = '#1f6feb';
+  if (badgeFail && failing.length) {
+    text = failing.length > 1 ? `✕${failing.length}` : '✕';
+    color = '#cf222e';
+  } else if (showBadge && n > 0) {
+    text = n > 99 ? '99+' : String(n);
+  }
+  await chrome.action.setBadgeText({ text });
+  await chrome.action.setBadgeBackgroundColor({ color });
   if (chrome.action.setBadgeTextColor) await chrome.action.setBadgeTextColor({ color: '#ffffff' });
-  await chrome.action.setTitle({
-    title: counts ? `Repo Desk — 열린 이슈 ${counts.issues} · PR ${counts.prs}` : 'Repo Desk'
-  });
+  const lines = ['Repo Desk'];
+  if (counts) lines.push(`열린 이슈 ${counts.issues} · PR ${counts.prs}`);
+  if (failing.length) lines.push(`Actions 실패: ${failing.join(', ')}`);
+  await chrome.action.setTitle({ title: lines.join('\n') });
 }
 
 /* ---------- Actions 감시 ----------
    감시 대상: 고정 레포 + 최근 3일 안에 push한 레포 + 팝업에서 방금 재실행/수동실행한 레포 (최대 12개)
    실행이 끝나면(성공/실패) 알림을 띄움 */
 const NOTIFY = new Set(['success', 'failure', 'timed_out', 'startup_failure']);
+const FAILED = new Set(['failure', 'timed_out', 'startup_failure']);
 
 let watching = null;
 function watchActions() {
@@ -119,6 +135,7 @@ async function doWatch() {
   });
 
   await chrome.storage.local.set({ runs, runStates: states, runsAt: now, watchExtra: extra });
+  await paintBadge();
   if (notifyActions) toNotify.forEach(notifyRun);
 }
 
@@ -147,8 +164,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
     return true;
   }
   if (msg?.type === 'badge') {
-    chrome.storage.local.get('counts')
-      .then(({ counts }) => paintBadge(counts || null))
+    chrome.storage.local.get('token')
+      .then(({ token }) => (token ? paintBadge() : chrome.action.setBadgeText({ text: '' })))
       .then(() => send({ ok: true }));
     return true;
   }
@@ -158,4 +175,80 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
       .then(() => send({ ok: true }));
     return true;
   }
+});
+
+/* ---------- 주소창 검색: gh <검색어> [탭] ----------
+   예) gh 옷장          → 레포 열기
+       gh 옷장 actions  → Actions 페이지 열기  (i·issues / pr / a·actions / s·settings / p·pages / c·commits) */
+const SUFFIX = {
+  i: 'issues', issue: 'issues', issues: 'issues', 이슈: 'issues',
+  pr: 'pulls', pulls: 'pulls',
+  a: 'actions', action: 'actions', actions: 'actions', 액션: 'actions',
+  s: 'settings', settings: 'settings', 설정: 'settings',
+  p: 'settings/pages', pages: 'settings/pages',
+  c: 'commits', commits: 'commits', 커밋: 'commits'
+};
+const SUFFIX_LABEL = { issues: '이슈', pulls: 'PR', actions: 'Actions', settings: '설정', 'settings/pages': 'Pages 설정', commits: '커밋' };
+
+const xml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+
+function parseQuery(text) {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  let suffix = '';
+  if (words.length > 1 && SUFFIX[words.at(-1).toLowerCase()]) suffix = SUFFIX[words.pop().toLowerCase()];
+  return { q: words.join(' ').toLowerCase(), suffix };
+}
+
+async function matchRepos(q) {
+  const { repos = [] } = await chrome.storage.local.get('repos');
+  const { pins = [], groups = {} } = await chrome.storage.sync.get(['pins', 'groups']);
+  const scored = [];
+  for (const r of repos) {
+    const name = r.name.toLowerCase();
+    const full = r.full_name.toLowerCase();
+    let score = 0;
+    if (!q) score = 1;
+    else if (name === q || full === q) score = 100;
+    else if (name.startsWith(q)) score = 80;
+    else if (name.includes(q) || full.includes(q)) score = 60;
+    else if ((groups[r.full_name] || []).some(g => g.toLowerCase().includes(q))) score = 45;
+    else if ((r.topics || []).some(t => t.includes(q))) score = 40;
+    else if ((r.description || '').toLowerCase().includes(q)) score = 30;
+    if (!score) continue;
+    if (pins.includes(r.full_name)) score += 10;
+    if (r.archived) score -= 20;
+    scored.push({ r, score, t: new Date(r.pushed_at || 0).getTime() });
+  }
+  return scored.sort((a, b) => b.score - a.score || b.t - a.t).map(x => x.r);
+}
+
+chrome.omnibox.setDefaultSuggestion({ description: 'Repo Desk: 레포 이름이나 설명을 입력하세요 (뒤에 actions · i · pr · s 붙이면 바로 그 페이지)' });
+
+chrome.omnibox.onInputChanged.addListener(async (text, suggest) => {
+  const { q, suffix } = parseQuery(text);
+  const list = (await matchRepos(q)).slice(0, 6);
+  const tail = suffix ? ` <dim>→ ${xml(SUFFIX_LABEL[suffix])}</dim>` : '';
+  chrome.omnibox.setDefaultSuggestion({
+    description: list[0]
+      ? `<match>${xml(list[0].full_name)}</match>${tail} <dim>${xml(list[0].description)}</dim>`
+      : `GitHub에서 "${xml(q)}" 검색`
+  });
+  suggest(list.slice(1).map(r => ({
+    content: `${r.full_name}${suffix ? ` ${Object.keys(SUFFIX).find(k => SUFFIX[k] === suffix)}` : ''}`,
+    description: `<match>${xml(r.full_name)}</match>${tail} <dim>${xml(r.description)}</dim>`
+  })));
+});
+
+chrome.omnibox.onInputEntered.addListener(async (text, disposition) => {
+  const { q, suffix } = parseQuery(text);
+  const [best] = await matchRepos(q);
+  const url = best
+    ? `${best.html_url}${suffix ? `/${suffix}` : ''}`
+    : `https://github.com/search?q=${encodeURIComponent(q)}&type=repositories`;
+  if (disposition === 'currentTab') chrome.tabs.update({ url });
+  else chrome.tabs.create({ url, active: disposition === 'newForegroundTab' });
+});
+
+chrome.storage.onChanged.addListener((ch, area) => {
+  if (area === 'sync' && (ch.showBadge || ch.badgeFail)) paintBadge();
 });
