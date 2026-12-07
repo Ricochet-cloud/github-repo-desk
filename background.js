@@ -1,4 +1,5 @@
 import { gh, fetchRepos, getToken, searchCount, slimRun } from './api.js';
+import { pipConfig, pipSay, pipOncePerDay } from './pip.js';
 
 const ALARM = 'repo-desk-refresh';   // 레포 목록·배지 (15분)
 const WATCH = 'repo-desk-actions';   // Actions 감시·알림 (2분)
@@ -40,16 +41,21 @@ async function doRefresh() {
       ]);
       counts = { issues, prs };
     } catch { /* 검색 실패해도 목록은 살림 */ }
+    const { counts: prevCounts = null } = await chrome.storage.local.get('counts');
     await chrome.storage.local.set({
       repos, reposAt: Date.now(), login: me.login, avatar: me.avatar_url, counts
     });
     await watchActions();
     await paintBadge();
+    pipAfterRefresh(prevCounts, counts).catch(() => {});
     return { ok: true };
   } catch (e) {
     if (e.status === 401) {
       await chrome.action.setBadgeText({ text: '!' });
       await chrome.action.setBadgeBackgroundColor({ color: '#cf222e' });
+      pipOncePerDay('token401', '🔑 Repo Desk 토큰이 만료됐거나 잘못됐어!\n새로 넣어줘', {
+        mood: 'worried', url: 'https://github.com/settings/personal-access-tokens'
+      }).catch(() => {});
     }
     return { ok: false, error: e.message };
   }
@@ -139,9 +145,46 @@ async function doWatch() {
   if (notifyActions) toNotify.forEach(notifyRun);
 }
 
-function notifyRun(run) {
+/* ---------- 핍 연동 ---------- */
+async function pipAfterRefresh(prev, now) {
+  if (!(await pipConfig()).enabled) return;
+
+  // 새 이슈·PR
+  if (prev && now) {
+    const di = now.issues - prev.issues;
+    const dp = now.prs - prev.prs;
+    if (di > 0 || dp > 0) {
+      const what = [di > 0 ? `이슈 ${di}개` : '', dp > 0 ? `PR ${dp}개` : ''].filter(Boolean).join(' · ');
+      await pipSay(`🐙 새 ${what} 생겼어!\n열린 이슈 ${now.issues} · PR ${now.prs}`, {
+        mood: 'happy', url: dp > 0 ? 'https://github.com/pulls' : 'https://github.com/issues'
+      });
+    }
+  }
+
+  // 토큰 만료 3일 전부터 하루 한 번
+  const { tokenExp = 0 } = await chrome.storage.local.get('tokenExp');
+  const left = tokenExp - Date.now();
+  if (tokenExp && left > 0 && left < 3 * 86400e3) {
+    const days = Math.floor(left / 86400e3);
+    await pipOncePerDay('tokenExp', `🔑 Repo Desk 토큰이 ${days < 1 ? '오늘' : `${days}일 뒤`} 만료돼!\n미리 새로 만들어두자`, {
+      mood: 'worried', url: 'https://github.com/settings/personal-access-tokens'
+    });
+  }
+}
+
+async function notifyRun(run) {
   const ok = run.conclusion === 'success';
   const repo = run.repo.split('/')[1] || run.repo;
+
+  // 핍이 켜져 있으면 핍이 말풍선으로 알려줌
+  const cfg = await pipConfig();
+  if (cfg.enabled) {
+    const r = await pipSay(`${ok ? '✅' : '❌'} ${repo} · Actions ${ok ? '성공' : '실패'}\n${run.name}${run.title ? ` — ${run.title}` : ''}`, {
+      mood: ok ? 'happy' : 'worried', url: run.url
+    });
+    if (r.ok && cfg.only) return; // 윈도우 알림은 생략
+  }
+
   chrome.notifications.create(run.url, {
     type: 'basic',
     iconUrl: 'icons/icon128.png',

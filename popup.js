@@ -1,4 +1,5 @@
 import { gh, slimRepo, slimRun } from './api.js';
+import { pipSay, PIP_DEFAULT_PORT } from './pip.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -94,7 +95,7 @@ async function init() {
   $$('[data-back]').forEach(b => { b.innerHTML = I.back; });
 
   const st = await chrome.storage.local.get(['token', 'repos', 'reposAt', 'login', 'avatar', 'counts', 'runs', 'tokenExp']);
-  const sy = await chrome.storage.sync.get(['pins', 'showBadge', 'notifyActions', 'badgeFail', 'groups', 'baseDir', 'lastFilter']);
+  const sy = await chrome.storage.sync.get(['pins', 'showBadge', 'notifyActions', 'badgeFail', 'groups', 'baseDir', 'lastFilter', 'pipEnabled', 'pipPort', 'pipOnly']);
   state.pins = sy.pins || [];
   state.runs = st.runs || {};
   state.groups = sy.groups || (await chrome.storage.local.get('groups')).groups || {};
@@ -105,6 +106,12 @@ async function init() {
   $('#s-notify').checked = sy.notifyActions !== false;
   $('#s-badgefail').checked = sy.badgeFail !== false;
   $('#s-dir').value = state.baseDir;
+  $('#s-pip').checked = !!sy.pipEnabled;
+  $('#s-piponly').checked = sy.pipOnly !== false;
+  $('#s-pipport').value = sy.pipPort || PIP_DEFAULT_PORT;
+  $('#s-pip-more').classList.toggle('hidden', !sy.pipEnabled);
+  const { pipKey } = await chrome.storage.local.get('pipKey');
+  $('#s-pipkey').placeholder = pipKey ? '저장된 키 있음 · 바꾸려면 새로 붙여넣기' : '핍 연동 키';
 
   if (!st.token) { openSettings(true); return; }
 
@@ -1002,6 +1009,48 @@ $('#s-dir').onchange = e => {
 $('#s-badge').onchange = async e => {
   await chrome.storage.sync.set({ showBadge: e.target.checked });
   await chrome.runtime.sendMessage({ type: 'badge' });
+};
+
+/* ---------- 핍 연동 ---------- */
+function setPipStatus(msg, kind = '') {
+  const s = $('#s-pipstatus');
+  s.textContent = msg;
+  s.className = `status ${kind}`;
+}
+
+$('#s-pip').onchange = async e => {
+  await chrome.storage.sync.set({ pipEnabled: e.target.checked });
+  $('#s-pip-more').classList.toggle('hidden', !e.target.checked);
+};
+$('#s-piponly').onchange = e => chrome.storage.sync.set({ pipOnly: e.target.checked });
+$('#s-pipport').onchange = e => {
+  const port = Math.round(Number(e.target.value));
+  if (port >= 1024 && port <= 65535) chrome.storage.sync.set({ pipPort: port });
+  else e.target.value = PIP_DEFAULT_PORT;
+};
+$('#s-pipkey').onchange = async e => {
+  const key = e.target.value.trim();
+  if (!key) return;
+  await chrome.storage.local.set({ pipKey: key });
+  e.target.value = '';
+  e.target.placeholder = '저장된 키 있음 · 바꾸려면 새로 붙여넣기';
+  toast('키를 저장했어요', 'ok');
+};
+
+$('#s-piptest').onclick = async () => {
+  const keyInput = $('#s-pipkey');
+  if (keyInput.value.trim()) await keyInput.onchange({ target: keyInput });
+  setPipStatus('핍 부르는 중…');
+  const who = state.login ? `@${state.login}` : 'Repo Desk';
+  const r = await pipSay(`🐙 Repo Desk 연결 완료!\n${who} 레포 소식은 내가 알려줄게`, { mood: 'happy', test: true });
+  const msg = {
+    nokey: '연동 키를 먼저 넣어주세요',
+    key: '키가 틀렸어요. 핍 설정 → 외부 연동의 키를 다시 복사해 주세요',
+    offline: '핍이 꺼져 있거나, 핍 설정에서 "로컬 알림 통로"가 꺼져 있어요 (포트도 확인)',
+    http: `핍이 요청을 거절했어요`
+  };
+  if (r.ok) setPipStatus('✓ 핍이 대답했어요!', 'ok');
+  else setPipStatus(msg[r.error] || '연결 실패', 'err');
 };
 
 init();

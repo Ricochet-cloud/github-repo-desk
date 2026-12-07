@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Repo Desk – 내 GitHub 레포 관리",
   "short_name": "Repo Desk",
-  "version": "1.2.0",
-  "description": "내 GitHub 레포를 팝업에서 한눈에 보고, 검색·고정·이슈/PR·Actions·Pages 상태 확인·설명/토픽 수정·보관까지.",
+  "version": "1.3.0",
+  "description": "내 GitHub 레포를 팝업에서 한눈에 보고, 검색·고정·이슈/PR·Actions·Pages 상태 확인·설명/토픽 수정·보관까지. 데스크톱 펫 핍(Pip) 말풍선 알림 연동.",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Repo Desk",
@@ -29,7 +29,8 @@
     "notifications"
   ],
   "host_permissions": [
-    "https://api.github.com/*"
+    "https://api.github.com/*",
+    "http://127.0.0.1/*"
   ],
   "omnibox": {
     "keyword": "gh"

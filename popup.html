@@ -129,6 +129,23 @@
       <label class="check"><input type="checkbox" id="s-badge"> 아이콘에 열린 이슈+PR 개수 표시</label>
       <label class="check"><input type="checkbox" id="s-badgefail"> Actions가 실패하면 아이콘에 빨간 ✕ 표시</label>
       <label class="check"><input type="checkbox" id="s-notify"> Actions 실행이 끝나면 알림 <small class="muted">고정 레포 + 최근 3일 안에 push한 레포</small></label>
+      <div class="pip-box">
+        <label class="check"><input type="checkbox" id="s-pip"> 🧸 핍(데스크톱 펫)이 말풍선으로 알려주기</label>
+        <div id="s-pip-more" class="pip-more">
+          <div class="muted small">Actions 성공·실패 · 새 이슈/PR · 토큰 만료를 핍이 말해줘요. 말풍선을 누르면 그 페이지가 열려요.</div>
+          <div class="pip-row">
+            <label class="field grow"><span>연동 키 <em>핍 설정 → 🔌 외부 연동에서 복사</em></span>
+              <input id="s-pipkey" type="password" placeholder="핍 연동 키" autocomplete="off" spellcheck="false">
+            </label>
+            <label class="field port"><span>포트</span>
+              <input id="s-pipport" type="number" min="1024" max="65535" placeholder="47321">
+            </label>
+          </div>
+          <label class="check"><input type="checkbox" id="s-piponly"> 핍이 알려주면 윈도우 알림은 생략 <small class="muted">핍이 꺼져 있으면 윈도우 알림으로</small></label>
+          <div class="row"><button id="s-piptest" class="btn">핍한테 말 걸어보기</button></div>
+          <div id="s-pipstatus" class="status"></div>
+        </div>
+      </div>
       <label class="field"><span>내 레포 폴더 <em>clone·pull 명령 복사에 쓰여요</em></span>
         <input id="s-dir" placeholder="$env:USERPROFILE\Downloads" spellcheck="false" autocomplete="off">
       </label>

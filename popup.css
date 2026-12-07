@@ -374,3 +374,10 @@ kbd {
   border-bottom-width: 2px; border-radius: 4px; background: var(--bg);
 }
 #filters { flex-wrap: wrap; row-gap: 4px; }
+
+/* 핍 연동 */
+.pip-box { border: 1px dashed var(--line); border-radius: var(--radius); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.pip-more { display: flex; flex-direction: column; gap: 6px; }
+.pip-row { display: flex; gap: 6px; align-items: flex-end; }
+.pip-row .grow { flex: 1; min-width: 0; }
+.pip-row .port { width: 76px; }
